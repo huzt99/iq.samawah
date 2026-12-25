@@ -16,8 +16,8 @@ typealias Doc = Map<String, Any?>
 fun Doc.s(k: String) = this[k]?.toString() ?: ""
 
 class MainActivity : Activity() {
-    // بدّل الإيميلات بنفس إيميلات Firebase
-    private val roles = mapOf("hr@example.com" to "hr", "mgr@example.com" to "mgr", "it@example.com" to "it")
+    // معرّفات الحسابات (User UID) من Firebase
+    private val roles = mapOf("6yCyCXLhyCTvHPZ35xLLNfUMUxD2" to "mgr", "7M9OZ85DH0TYx1BZ8bCevRLxwhQ2" to "hr", "cMkjaBc7ywSJoxVc1hqgoO8fW0n2" to "it")
     private val titles = mapOf("hr" to "مسؤول الموظفين", "mgr" to "القائمقام", "it" to "معاون مدير الإدارة")
     private val slots = listOf("09:00", "12:00", "14:00")
     private val cols = listOf("emps", "leaves", "exits", "moves", "att", "reports")
@@ -53,7 +53,7 @@ class MainActivity : Activity() {
 
     private fun start() {
         subs.forEach { it.remove() }; db.clear(); pending.clear()
-        me = roles[auth.currentUser?.email?.lowercase()] ?: ""
+        me = roles[auth.currentUser?.uid] ?: ""
         if (me == "") { login(); return }
         go(if (me == "hr") "الموظفون" else if (me == "mgr") "المطالعات" else "النظام")
         subs = cols.map { c -> fs.collection(c).addSnapshotListener(MetadataChanges.INCLUDE) { q, e ->
