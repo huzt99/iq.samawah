@@ -1,0 +1,173 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>قائمقامية قضاء السماوة</title>
+<style>
+body{margin:0;font-family:"Noto Kufi Arabic",Tahoma,sans-serif;background:#f1eefc;color:#2a1458;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{margin:10px;padding:16px;border-radius:20px;text-align:center;color:#fff;background:linear-gradient(135deg,#149bb5,#5b16d0,#c4127a)}
+header h2{margin:0}.boss{background:linear-gradient(135deg,#ffe14d,#f28c38);color:#2a1458;border-radius:14px;padding:10px;margin:10px 0;font-weight:bold}
+nav{display:flex;gap:8px;overflow:auto;padding:0 10px}main{padding:10px}
+button,input,select{font:inherit;padding:11px 14px;border-radius:12px;border:2px solid #c9bdf5;background:#fff;color:#2a1458}
+button{border:0;color:#fff;background:linear-gradient(90deg,#1ca7e0,#6a52e8);border-radius:24px;white-space:nowrap;margin:3px 0;font-weight:bold}
+nav button{background:#fff;color:#4b14a8}nav .on{background:linear-gradient(90deg,#7a1fe0,#d0126f);color:#fff}
+form{display:grid;gap:10px;margin-bottom:14px;background:#fff;padding:14px;border-radius:18px;border-top:4px solid #7a4ff0}label{display:grid;gap:4px}
+.row{background:#fff;padding:12px;margin:8px 0;border-radius:14px;border-right:6px solid #19b26b}.off{border-color:#d0126f}
+video{width:100%;border-radius:18px;background:#000}
+.doc{background:#fff;color:#000;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #555;padding:6px;text-align:right}th{background:#efe9d5}
+</style></head><body>
+<header><h2>🏛️ قائمقامية قضاء السماوة</h2>نظام إدارة الحضور والغياب والإجازات<div class="boss" id="boss" style="display:none" onclick="setName()"></div><span id="who"></span></header><nav id="nav"></nav><main id="m"></main>
+<script src="firebase-app-compat.js"></script><script src="firebase-auth-compat.js"></script><script src="firebase-firestore-compat.js"></script><script src="face-api.min.js"></script><script src="config.js"></script><script src="html2canvas.min.js"></script><script src="jspdf.umd.min.js"></script>
+<script>
+const SLOTS=['09:00','12:00','14:00'];
+const ROLES={hr:'مسؤول الموظفين',mgr:'القائمقام',it:'معاون مدير الإدارة (الحاسبات)'};
+const TYPES=['يومية','زمنية','مرضية','اجازة 21 يوم','اجازة سنة','امومة'];
+firebase.initializeApp(FIREBASE);
+const auth=firebase.auth(),fs=firebase.firestore();fs.enablePersistence().catch(()=>{});
+const COLS=['emps','leaves','exits','moves','att','reports','punch','week','guards'];
+let db={},me=null,tab='',dirty=false,subs=[],ready=new Set(),pending={},sent=new Set();COLS.forEach(c=>db[c]=[]);
+const fail=e=>alert('تعذر الحفظ: '+e.message);
+function put(c,o){o.id=o.id||String(Date.now());fs.collection(c).doc(o.id).set(o).catch(fail)}
+document.addEventListener('input',()=>dirty=true);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const day=(d=new Date())=>d.toLocaleDateString('en-CA');
+const clock=()=>new Date().toTimeString().slice(0,5);
+const emp=id=>db.emps.find(e=>e.id==id)||{name:'محذوف'};
+const quota=e=>e.sex=='f'?4:3;
+function used(id,month){let n=0;for(const l of db.leaves.filter(l=>l.emp==id)){
+ if(l.type=='زمنية'){if(l.from.startsWith(month))n+=l.hours/7}
+ else if(l.type=='يومية'){for(let d=new Date(l.from+'T12:00');day(d)<=l.to;d.setDate(d.getDate()+1))if(day(d).startsWith(month))n++}}
+ return +n.toFixed(2)}
+const onLeave=(id,d=day())=>db.leaves.find(l=>l.emp==id&&l.type!='زمنية'&&l.from<=d&&l.to>=d);
+const staff=()=>db.emps.filter(e=>!e.gone);
+function status(e){const l=onLeave(e.id),left=+(quota(e)-used(e.id,day().slice(0,7))).toFixed(2);
+ return (l?`متمتع بالاجازة (${l.type}) لغاية ${l.to}`:'غير مجاز')+' | '+(left>0?'لديه رصيد: '+left+' يوم':'لا يوجد رصيد')}
+const opts=()=>staff().map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('');
+const field=(label,html)=>`<label>${label}${html}</label>`;
+const list=a=>a.join('')||'<p>لا توجد سجلات بعد.</p>';
+
+function close(d,i){const id=d+'_'+i;if(sent.has(id)||db.reports.some(r=>r.id==id))return;sent.add(id);const a=db.att.find(x=>x.id==id);
+ put('reports',{id,date:d,slot:i,time:SLOTS[i],marked:!!a,absent:(a?a.ids:[]).map(x=>emp(x).name),leave:staff().filter(e=>onLeave(e.id,d)).map(e=>e.name),seen:false})}
+function autoClose(){if(me!='hr'||ready.size<COLS.length)return;const d=day();
+ db.att.forEach(a=>{const [x,i]=a.id.split('_');if(x<d||(x==d&&clock()>=SLOTS[i]))close(x,+i)});
+ if(![5,6].includes(new Date().getDay())&&staff().length)SLOTS.forEach((t,i)=>{if(clock()>=t)close(d,i)})}
+function drop(i){if(confirm('حذف هذه الإجازة؟'))fs.collection('leaves').doc(db.leaves[i].id).delete().catch(fail)}
+function retire(id){if(confirm('حذف الموظف من القائمة؟'))put('emps',{...emp(id),gone:true})}
+function back(c,id){put(c,{...db[c].find(x=>x.id==id),back:clock()})}
+
+function login(){$('who').textContent='';$('boss').style.display='none';$('nav').innerHTML='';
+ $('m').innerHTML=`<form id="f">${field('البريد','<input type="email" name="u" required>')}${field('كلمة السر','<input type="password" name="p" required>')}<button>دخول</button></form><button onclick="reset()">نسيت كلمة السر</button>`;
+ $('f').onsubmit=ev=>{ev.preventDefault();const v=Object.fromEntries(new FormData(ev.target));auth.signInWithEmailAndPassword(v.u,v.p).catch(()=>alert('تعذر الدخول. تأكد من البيانات والإنترنت.'))}}
+function reset(){const u=document.querySelector('[name=u]').value;if(!u)return alert('اكتب بريدك أولاً');auth.sendPasswordResetEmail(u).then(()=>alert('أرسلنا رابطاً إلى بريدك'),fail)}
+function status_(){const w=Object.values(pending).some(x=>x);$('who').textContent=w?'(بانتظار المزامنة)':navigator.onLine?'':'(بدون إنترنت)';
+ const b=$('boss'),n=auth.currentUser&&auth.currentUser.displayName;b.style.display='';b.innerHTML=ROLES[me]+'<br>'+(n?esc(n):'اضغط لكتابة اسمك')+' ✏️'}
+function setName(){const u=auth.currentUser,n=prompt('اكتب اسمك الكامل مع اللقب',u.displayName||'');if(n&&n.trim())u.updateProfile({displayName:n.trim()}).then(status_,()=>alert('تعذر حفظ الاسم. تأكد من الإنترنت.'))}
+auth.onAuthStateChanged(u=>{subs.forEach(f=>f());subs=[];ready.clear();COLS.forEach(c=>db[c]=[]);
+ me=u&&UIDS[u.uid];
+ if(!me){if(u)auth.signOut();return login()}
+ const first=me=='mgr'?'reports':me=='it'?'admin':'staff';go(first);
+ subs=COLS.map(c=>fs.collection(c).onSnapshot({includeMetadataChanges:true},q=>{db[c]=q.docs.map(d=>d.data());ready.add(c);pending[c]=q.metadata.hasPendingWrites;status_();autoClose();if(!dirty&&tab!='report'&&tab!='face')go(tab)},fail))});
+
+const TABS={hr:['staff','face','attend','leave','exit','move','reports','week','guards','titles'],mgr:['reports','week','guards','titles','staff','exit','move'],it:['admin','staff','reports','exit','move','week','guards','titles']};
+const NAMES={week:'الجدول الأسبوعي',guards:'حضور الحراس',titles:'العناوين الوظيفية',face:'بصمة الوجه',staff:'الموظفون',leave:'الإجازات',attend:'الغياب',exit:'الخروج',move:'حركة اللجان',reports:'المطالعات',admin:'النظام'};
+function go(t){stopCam();tab=t;dirty=false;status_();autoClose();
+ const unread=db.reports.filter(r=>!r.seen).length;
+ $('nav').innerHTML=TABS[me].map(k=>`<button class="${k==t?'on':''}" onclick="go('${k}')">${NAMES[k]}${k=='reports'&&me=='mgr'&&unread?' ('+unread+')':''}</button>`).join('')+'<button onclick="stopCam();auth.signOut()">خروج</button>';
+ VIEWS[t]()}
+function form(fields,btn,fn,after=''){$('m').innerHTML=(fields?`<form id="f">${fields}<button>${btn}</button></form>`:'')+after;
+ if(fields)$('f').onsubmit=ev=>{ev.preventDefault();if(fn(Object.fromEntries(new FormData(ev.target)))!==false){go(tab)}}}
+const pick=()=>field('الموظف',`<select name="emp" required>${opts()}</select>`);
+
+const VIEWS={
+staff(){form(me!='mgr'&&field('اسم الموظف','<input name="name" required>')+field('الجنس','<select name="sex"><option value="m">موظف</option><option value="f">موظفة</option></select>')+field('الصفة','<select name="com"><option value="">موظف</option><option>عضو لجنة</option><option>رئيس لجنة</option></select>'),'إضافة',v=>{put('emps',v)},
+ list(staff().map(e=>`<div class="row ${onLeave(e.id)?'off':''}"><b>${esc(e.name)}</b> ${esc(e.title||'')} ${e.com}<br>${status(e)}<br>عدد الإجازات المأخوذة: ${db.leaves.filter(l=>l.emp==e.id).length}${me!='mgr'?`<br><button onclick="retire(${e.id})">حذف</button>`:''}</div>`)))},
+leave(){form(pick()+field('نوع الإجازة',`<select name="type">${TYPES.map(t=>`<option>${t}</option>`).join('')}</select>`)+field('من تاريخ',`<input type="date" name="from" value="${day()}" required>`)+field('إلى تاريخ (لليومية والمرضية والامومة)','<input type="date" name="to">')+field('عدد الساعات (للزمنية فقط)','<input type="number" name="hours" min="1" max="6">'),'تسجيل الإجازة',v=>{
+  const e=emp(v.emp),d=new Date(v.from+'T12:00');
+  if(v.type=='امومة'&&e.sex!='f')return alert('إجازة الأمومة للموظفات فقط'),false;
+  if(v.type=='اجازة 21 يوم'){d.setDate(d.getDate()+20);v.to=day(d)}
+  if(v.type=='اجازة سنة'){d.setFullYear(d.getFullYear()+1);d.setDate(d.getDate()-1);v.to=day(d)}
+  if(v.type=='زمنية'){if(!v.hours)return alert('اكتب عدد الساعات'),false;v.to=v.from}
+  if(!v.to||v.to<v.from)return alert('حدد تاريخ النهاية بشكل صحيح'),false;
+  if(db.leaves.some(l=>l.emp==v.emp&&l.type!='زمنية'&&l.from<=v.to&&l.to>=v.from))return alert('الموظف متمتع بإجازة في هذه المدة'),false;
+  db.leaves.push(v);const over=[v.from,v.to].some(x=>used(v.emp,x.slice(0,7))>quota(e));db.leaves.pop();
+  if(over)return alert('لا يوجد رصيد كافٍ لهذا الشهر'),false;put('leaves',v)},
+ list(db.leaves.map((l,n)=>`<div class="row">${esc(emp(l.emp).name)}: ${l.type}<br>${l.from} إلى ${l.to} ${l.type=='زمنية'?'('+l.hours+' ساعة)':''}<br><button onclick="drop(${n})">حذف (تصحيح خطأ)</button></div>`).reverse()))},
+attend(){const i=SLOTS.findIndex(t=>clock()<t);
+ if(i<0){$('m').innerHTML='<p>أقفلت سجلات اليوم.</p>';return}
+ const k=day()+'_'+i,a=(db.att.find(x=>x.id==k)||{ids:[]}).ids;
+ form(`<b>سجل ${i+1}: يقفل ${SLOTS[i]}</b><p>أشّر على الغائبين ثم احفظ.</p>`+staff().filter(e=>!onLeave(e.id)).map(e=>`<div class="row"><input type="checkbox" name="${e.id}" ${a.includes(String(e.id))?'checked':''}> ${esc(e.name)} ${db.punch.some(p=>p.id==day()+'_'+e.id)?'(بصم اليوم ✓)':''}</div>`).join(''),'حفظ السجل',v=>{
+  if(clock()>=SLOTS[i])return alert('أقفل هذا السجل');put('att',{id:k,ids:Object.keys(v)});alert('حُفظ، وتُرسل المطالعة عند الإقفال')})},
+exit(){log('exits',pick()+field('سبب الخروج','<input name="why" required>'),'تسجيل خروج')},
+move(){const c=staff().filter(e=>e.com);
+ log('moves',field('العضو أو الرئيس',`<select name="emp" required>${c.map(e=>`<option value="${e.id}">${esc(e.name)} (${e.com})</option>`).join('')}</select>`)+field('الوجهة والغرض','<input name="why" required>'),'تسجيل حركة')},
+reports(){form('', '',null,list(db.reports.map((r,n)=>`<div class="row">${r.date} سجل ${r.time} ${r.seen?'':'(جديدة)'}<br><button onclick="openReport(${n})">فتح المطالعة</button></div>`).reverse()))},
+admin(){$('m').innerHTML='<button onclick="backup()">تصدير نسخة احتياطية</button>'}
+};
+function log(key,fields,btn){const mine=me=='hr';
+ form(mine&&fields,btn,v=>{put(key,{...v,date:day(),out:clock(),back:''})},
+ list(db[key].map((x,n)=>`<div class="row ${x.back?'':'off'}">${esc(emp(x.emp).name)}: ${esc(x.why)}<br>${x.date} خرج ${x.out} ${x.back?'ورجع '+x.back:mine?`<button onclick="back('${key}','${x.id}')">تسجيل رجوع</button>`:'ولم يرجع'}</div>`).reverse()))}
+
+function openReport(n){const r=db.reports[n];tab='report';if(me=='mgr'&&!r.seen)fs.collection('reports').doc(r.id).update({seen:true}).catch(fail);
+ $('m').innerHTML=`<div class="doc" id="doc"><h3 style="text-align:center">قائمقامية قضاء السماوة</h3><h2 style="text-align:center">مطالعة الغياب اليومي</h2><p>إلى: السيد القائمقام المحترم<br>من: مسؤول الموظفين<br>التاريخ: ${r.date} الساعة ${r.time}</p>
+ <p>${!r.marked?'لم يتم تأشير هذا السجل قبل إقفاله.':r.absent.length?'نعرض لسيادتكم أسماء الغائبين:':'لا يوجد غياب مؤشر.'}</p>
+ <table><tr><th>ت</th><th>الاسم</th><th>الحالة</th></tr>${[...r.absent.map(x=>[x,'غائب']),...r.leave.map(x=>[x,'مجاز'])].map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x[0])}</td><td>${x[1]}</td></tr>`).join('')}</table>
+ <p>للتفضل بالاطلاع مع التقدير.</p><br><p>توقيع مسؤول الموظفين: ..........<br><br>توقيع القائمقام: ..........</p></div><button onclick="pdf('${r.date}-${r.slot+1}')">تصدير PDF</button>`}
+
+async function share(name,base64){const P=Capacitor.Plugins;
+ const f=await P.Filesystem.writeFile({path:name,data:base64,directory:'CACHE'});
+ await P.Share.share({files:[f.uri]}).catch(()=>{})}
+async function pdf(name){const c=await html2canvas($('doc'),{scale:2}),p=new jspdf.jsPDF('p','mm','a4');
+ const h=c.height*190/c.width,img=c.toDataURL('image/jpeg',.92);
+ for(let y=0;y<h;y+=277){if(y)p.addPage();p.addImage(img,'JPEG',10,10-y,190,h)}
+ const file='mutalaa-'+name+'.pdf';
+ window.Capacitor?share(file,p.output('datauristring').split(',')[1]):p.save(file)}
+function backup(){const s=JSON.stringify(db);
+ if(window.Capacitor)return share('backup.json',btoa(String.fromCharCode(...new TextEncoder().encode(s))));
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s]));a.download='backup.json';a.click()}
+let cam=null,models=false;
+function stopCam(){if(cam){cam.getTracks().forEach(t=>t.stop());cam=null}}
+VIEWS.face=()=>{$('m').innerHTML=`<video id="v" autoplay muted playsinline></video><button onclick="openCam()">تشغيل الكاميرا</button><button onclick="punch()">بصمة حضور / انصراف</button><form>${pick()}<button type="button" onclick="enroll()">تسجيل وجه هذا الموظف</button></form>`+
+ list(db.punch.filter(p=>p.date==day()).map(p=>`<div class="row">${esc(emp(p.emp).name)}: حضور ${p.in} ${p.out?'، انصراف '+p.out:''}</div>`))};
+async function openCam(){try{if(!models){await Promise.all(['tinyFaceDetector','faceLandmark68Net','faceRecognitionNet'].map(n=>faceapi.nets[n].loadFromUri('model')));models=true}
+ stopCam();const c=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});if(tab!='face')return c.getTracks().forEach(t=>t.stop());cam=c;$('v').srcObject=c}catch(e){alert('تعذر تشغيل الكاميرا: '+e.message)}}
+async function scan(){if(!cam){alert('شغّل الكاميرا أولاً');return}const x=await faceapi.detectSingleFace($('v'),new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+ if(!x)alert('لم يظهر وجه واضح');return x&&Array.from(x.descriptor)}
+async function enroll(){const id=document.querySelector('[name=emp]').value,d=await scan();if(d&&id&&confirm('حفظ وجه '+emp(id).name+'؟')){put('emps',{...emp(id),face:d});alert('تم تسجيل الوجه')}}
+async function punch(){const d=await scan();if(!d)return;
+ const best=staff().filter(e=>e.face).map(e=>[faceapi.euclideanDistance(d,e.face),e]).sort((a,b)=>a[0]-b[0])[0];
+ if(!best||best[0]>.5)return alert('لم يتم التعرف على الموظف');
+ const e=best[1],id=day()+'_'+e.id,old=db.punch.find(p=>p.id==id);
+ if(!confirm((old?'انصراف: ':'حضور: ')+e.name))return;
+ put('punch',old?{...old,out:clock()}:{id,emp:e.id,date:day(),in:clock(),out:''});go('face')}
+const STAT=['—','حاضر','غائب','مجاز','زمنية','واجب','عطلة'],DAYS=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس'];
+const now=new Date();
+let wk={y:now.getFullYear(),m:now.getMonth()+1,w:Math.ceil((now.getDate()+new Date(now.getFullYear(),now.getMonth(),1).getDay())/7),d:Math.min(now.getDay(),4)},gd={date:day(),shift:'صباحي'};
+const sel=(name,items,val,extra='')=>`<select name="${name}" ${extra}>${items.map(x=>{const [v,t]=Array.isArray(x)?x:[x,x];return `<option value="${v}" ${v==val?'selected':''}>${t}</option>`}).join('')}</select>`;
+const range=(a,b,l)=>Array.from({length:b-a+1},(_,i)=>[a+i,l+(a+i)]);
+function weekDays(){const f=new Date(wk.y,wk.m-1,1,12);f.setDate(1-f.getDay()+(wk.w-1)*7);return DAYS.map((_,i)=>{const d=new Date(f);d.setDate(f.getDate()+i);return day(d)})}
+const isHol=d=>db.week.some(x=>x.id=='h_'+d&&x.holiday);
+const workers=()=>staff().filter(e=>!e.guard);
+function cell(e,d){if(isHol(d))return{status:'عطلة',in:'',out:''};const id=d+'_'+e.id,x=db.week.find(x=>x.id==id);if(x)return x;const p=db.punch.find(p=>p.id==id);
+ return p?{status:'حاضر',in:p.in,out:p.out}:{status:onLeave(e.id,d)?'مجاز':'—',in:'',out:''}}
+function setWk(k,v){wk[k]=+v;go('week')}
+function holiday(d){put('week',{id:'h_'+d,date:d,holiday:!isHol(d)})}
+VIEWS.week=()=>{const count=Math.ceil((new Date(wk.y,wk.m,0).getDate()+new Date(wk.y,wk.m-1,1).getDay())/7);wk.w=Math.min(wk.w,count);
+ const days=weekDays(),d=days[wk.d],ed=me=='hr',off=ed&&!isHol(d)?'':'disabled';
+ $('m').innerHTML=`<nav>${sel('y',range(2025,2030,''),wk.y,'onchange="setWk(\'y\',this.value)"')}${sel('m',range(1,12,'شهر '),wk.m,'onchange="setWk(\'m\',this.value)"')}${sel('w',range(1,count,'الأسبوع '),wk.w,'onchange="setWk(\'w\',this.value)"')}</nav>
+ <nav>${days.map((x,i)=>`<button class="${i==wk.d?'on':''}" onclick="setWk('d',${i})">${DAYS[i]}<br>${x.slice(5)}</button>`).join('')}</nav>
+ ${ed?`<button onclick="holiday('${d}')">${isHol(d)?'إلغاء العطلة':'تحديد عطلة رسمية'}</button>`:''}<button onclick="weekPrint()">طباعة / PDF</button>
+ <form id="f">${workers().map(e=>{const c=cell(e,d);return `<div class="row ${c.status=='غائب'?'off':''}"><b>${esc(e.name)}</b><br>${sel('s'+e.id,STAT,c.status,off)}<br>حضور <input type="time" name="i${e.id}" value="${c.in}" ${off}> انصراف <input type="time" name="o${e.id}" value="${c.out}" ${off}></div>`}).join('')}${off?'':'<button>حفظ التغييرات</button>'}</form>`;
+ $('f').onsubmit=ev=>{ev.preventDefault();const v=Object.fromEntries(new FormData(ev.target));
+  workers().forEach(e=>{const c=cell(e,d),n={status:v['s'+e.id],in:v['i'+e.id],out:v['o'+e.id]};if(n.status!=c.status||n.in!=c.in||n.out!=c.out)put('week',{id:d+'_'+e.id,emp:e.id,date:d,...n})});go('week');alert('تم الحفظ')}};
+function sheet(title,heads,rows,file){tab='report';$('m').innerHTML=`<div class="doc" id="doc" style="font-size:11px"><h2 style="text-align:center">قائمقامية قضاء السماوة</h2><h3 style="text-align:center">${title}</h3><table><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div><button onclick="pdf('${file}')">تصدير PDF</button>`}
+function weekPrint(){const days=weekDays();sheet(`سجل الحضور من ${days[0]} إلى ${days[4]}`,['ت','الاسم',...DAYS],workers().map((e,i)=>[i+1,esc(e.name),...days.map(d=>{const c=cell(e,d);return c.status+(c.in?'<br>'+c.in+' - '+c.out:'')})]),'week-'+days[0])}
+const guardRec=()=>db.guards.find(x=>x.id==gd.date+'_'+gd.shift)||{st:{}};
+const guards=()=>staff().filter(e=>e.guard);
+function setGd(k,v){gd[k]=v;go('guards')}
+function guardPrint(){const g=guardRec();sheet(`حضور الحراس ${gd.date} (${gd.shift})`,['ت','الاسم','الحالة'],guards().map((e,i)=>[i+1,esc(e.name),g.st[e.id]||'—']),'guards-'+gd.date)}
+VIEWS.guards=()=>{const g=guardRec(),off=me=='hr'?'':'disabled';
+ $('m').innerHTML=`<nav><input type="date" value="${gd.date}" onchange="setGd('date',this.value)">${sel('sh',['صباحي','مسائي','ليلي'],gd.shift,'onchange="setGd(\'shift\',this.value)"')}</nav><button onclick="guardPrint()">طباعة / PDF</button>
+ <form id="f">${list(guards().map(e=>`<div class="row"><b>${esc(e.name)}</b><br>${sel(e.id,STAT.slice(0,4),g.st[e.id]||'—',off)}</div>`))}${off?'':'<button>حفظ</button>'}</form><p>يُحدد الحراس من «العناوين الوظيفية».</p>`;
+ $('f').onsubmit=ev=>{ev.preventDefault();put('guards',{id:gd.date+'_'+gd.shift,date:gd.date,shift:gd.shift,st:Object.fromEntries(new FormData(ev.target))});go('guards');alert('تم الحفظ')}};
+function setTitle(id,k,v){put('emps',{...emp(id),[k]:v});dirty=false}
+VIEWS.titles=()=>{const off=me=='mgr'?'disabled':'';
+ $('m').innerHTML=list(staff().map(e=>`<div class="row"><b>${esc(e.name)}</b><br><input value="${esc(e.title||'')}" placeholder="العنوان الوظيفي" ${off} onchange="setTitle('${e.id}','title',this.value.trim())"><br><input type="checkbox" ${e.guard?'checked':''} ${off} onchange="setTitle('${e.id}','guard',this.checked)"> من الحراس</div>`))};
+setInterval(autoClose,30000);
+</script></body></html>
