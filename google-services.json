@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "201833115671",
+    "project_id": "iq-samawah",
+    "storage_bucket": "iq-samawah.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:201833115671:android:3f75956b8ccccf9fafac52",
+        "android_client_info": {
+          "package_name": "iq.samawah.dawam"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDwgG0EeKc-ii_l3YDj-rS-sWgcaWPMUn4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
