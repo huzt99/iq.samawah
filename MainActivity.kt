@@ -3,6 +3,8 @@ package iq.samawah.dawam
 import android.app.*
 import android.content.Intent
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.graphics.pdf.PdfDocument
 import android.os.*
 import android.view.View
@@ -40,11 +42,12 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         head = TextView(this).apply { textSize = 18f; setPadding(30, 30, 30, 30); setTextColor(Color.WHITE); setBackgroundColor(0xff123c46.toInt()) }
-        nav = LinearLayout(this)
-        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+        nav = LinearLayout(this).apply { setPadding(dp(8), dp(4), dp(8), 0) }
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24); setBackgroundColor(0xffeef2f1.toInt()) }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL; fitsSystemWindows = true
-            addView(head); addView(HorizontalScrollView(context).apply { addView(nav) })
+            setBackgroundColor(0xffeef2f1.toInt())
+            addView(head); addView(View(context).apply { setBackgroundColor(0xffb8892e.toInt()) }, LinearLayout.LayoutParams(-1, dp(4))); addView(HorizontalScrollView(context).apply { addView(nav) })
             addView(ScrollView(context).apply { addView(body) })
         })
         auth.addAuthStateListener { start() }
@@ -55,7 +58,7 @@ class MainActivity : Activity() {
         subs.forEach { it.remove() }; db.clear(); pending.clear()
         me = roles[auth.currentUser?.uid] ?: ""
         if (me == "") { login(); return }
-        go(if (me == "hr") "الموظفون" else if (me == "mgr") "المطالعات" else "النظام")
+        go("الرئيسية")
         subs = cols.map { c -> fs.collection(c).addSnapshotListener(MetadataChanges.INCLUDE) { q, e ->
             if (e != null) toast("خطأ: ${e.message}")
             if (q != null) {
@@ -87,12 +90,39 @@ class MainActivity : Activity() {
     }
     private fun quota(e: Doc) = if (e.s("sex") == "f") 4 else 3
 
-    private fun text(t: String) = TextView(this).apply { text = t; textSize = 16f; setPadding(0, 16, 0, 16); body.addView(this) }
-    private fun button(t: String, p: LinearLayout = body, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() }; p.addView(this) }
-    private fun input(h: String, type: Int = 1) = EditText(this).apply { hint = h; inputType = type; setOnFocusChangeListener { _, _ -> dirty = true }; body.addView(this) }
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    private fun box(color: Long, line: Long = color) = GradientDrawable().apply { setColor(color.toInt()); cornerRadius = dp(12).toFloat(); setStroke(dp(1), line.toInt()) }
+    private fun gap(w: Int = -1, weight: Float = 0f) = LinearLayout.LayoutParams(w, -2, weight).apply { setMargins(dp(4), dp(5), dp(4), dp(5)) }
+    private fun text(t: String) = TextView(this).apply {
+        text = t; textSize = 16f; setTextColor(0xff14252b.toInt()); setLineSpacing(0f, 1.25f)
+        background = box(0xffffffff, 0xffc9d8d5); setPadding(dp(14), dp(12), dp(14), dp(12)); body.addView(this, gap()) }
+    private fun button(t: String, p: LinearLayout = body, f: () -> Unit) = Button(this).apply {
+        text = t; isAllCaps = false; stateListAnimator = null; setTextColor(Color.WHITE); setPadding(dp(16), dp(8), dp(16), dp(8))
+        background = box(if (t.startsWith("حذف") || t == "خروج") 0xffa63d3d else if (t == tab) 0xffb8892e else 0xff176b5b)
+        setOnClickListener { f() }; p.addView(this, gap(if (p === body) -1 else -2)) }
+    private fun input(h: String, type: Int = 1) = EditText(this).apply {
+        hint = h; inputType = type; background = box(0xffffffff, 0xff9fb2b4); setPadding(dp(14), dp(12), dp(14), dp(12))
+        setOnFocusChangeListener { _, _ -> dirty = true }; body.addView(this, gap()) }
     private fun choose(items: List<String>) = Spinner(this).apply {
         adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, items)
-        setOnTouchListener { _, _ -> dirty = true; false }; body.addView(this) }
+        background = box(0xffffffff, 0xff9fb2b4); setPadding(dp(8), dp(8), dp(8), dp(8))
+        setOnTouchListener { _, _ -> dirty = true; false }; body.addView(this, gap()) }
+    private fun tiles(items: List<Triple<String, Long, () -> Unit>>) = items.chunked(2).forEach { pair ->
+        val row = LinearLayout(this); body.addView(row)
+        pair.forEach { (label, color, f) -> row.addView(TextView(this).apply {
+            text = label; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); minHeight = dp(96)
+            background = box(color); setOnClickListener { f() } }, gap(0, 1f)) }
+    }
+    private fun home(tabs: List<String>) {
+        val out = list("exits").count { it.s("back") == "" } + list("moves").count { it.s("back") == "" }
+        text("اليوم ${today()}")
+        tiles(listOf("${staff().size}\nعدد الموظفين" to "الموظفون", "${staff().count { onLeave(it.s("id")) != null }}\nمجاز اليوم" to "الموظفون",
+            "$out\nخارج الدائرة" to "الخروج", "${list("reports").count { it["seen"] != true }}\nمطالعة غير مقروءة" to "المطالعات")
+            .map { (label, t) -> Triple(label, 0xff123c46L) { go(t) } })
+        text("الأقسام")
+        val icons = mapOf("الموظفون" to "👥", "الإجازات" to "🗓️", "الغياب" to "✅", "الخروج" to "🚪", "حركة اللجان" to "🚗", "المطالعات" to "📄", "النظام" to "⚙️")
+        tiles(tabs.map { t -> Triple("${icons[t]}\n$t", 0xff176b5bL) { go(t) } })
+    }
     private fun date(label: String): () -> String {
         var v = today()
         lateinit var b: Button
@@ -107,7 +137,7 @@ class MainActivity : Activity() {
 
     private fun login() {
         nav.removeAllViews(); body.removeAllViews(); head.text = "قائمقامية قضاء السماوة"
-        val u = input("البريد", 33); val p = input("كلمة السر", 129)
+        text("نظام حضور وإجازات الموظفين\nسجّل الدخول بحسابك"); val u = input("البريد", 33); val p = input("كلمة السر", 129)
         button("دخول") { if (u.text.isNotBlank() && p.text.isNotBlank()) auth.signInWithEmailAndPassword(u.text.toString().trim(), p.text.toString()).addOnFailureListener { toast("تعذر الدخول") } }
         button("نسيت كلمة السر") { if (u.text.isNotBlank()) auth.sendPasswordResetEmail(u.text.toString().trim()).addOnSuccessListener { toast("أرسلنا رابطاً إلى بريدك") } }
     }
@@ -116,10 +146,12 @@ class MainActivity : Activity() {
         tab = t; dirty = false; body.removeAllViews(); nav.removeAllViews()
         head.text = "قائمقامية السماوة - ${titles[me]}" + if (pending.isEmpty()) "" else " (بانتظار المزامنة)"
         val tabs = when (me) { "hr" -> listOf("الموظفون", "الإجازات", "الغياب", "الخروج", "حركة اللجان", "المطالعات")
-            "mgr" -> listOf("المطالعات", "الموظفون", "الخروج", "حركة اللجان") else -> listOf("النظام", "الموظفون") }
-        tabs.forEach { n -> button(n, nav) { go(n) } }
-        button("خروج", nav) { auth.signOut() }
+            "mgr" -> listOf("المطالعات", "الموظفون", "الخروج", "حركة اللجان") else -> listOf("الموظفون", "المطالعات", "الخروج", "حركة اللجان", "النظام") }
+        if (t != "الرئيسية") button("الرئيسية", nav) { go("الرئيسية") }
+        button("خروج", nav) { confirm("تسجيل الخروج؟") { auth.signOut() } }
+        if (t != "الرئيسية") text(t)
         when (t) {
+            "الرئيسية" -> home(tabs)
             "الموظفون" -> employees()
             "الإجازات" -> leaves()
             "الغياب" -> attendance()
